@@ -32,6 +32,7 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from "@/lib/rate-limit";
+import { resolvePublicBaseUrl } from "@/lib/public-url";
 
 // Resolve the base URL we publish invite links under.
 //
@@ -92,28 +93,28 @@ function isHostAllowed(
 }
 
 function getBaseUrl(request: Request): string {
-  const explicit = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-  if (explicit) return explicit.replace(/\/+$/, "");
-
   const allowList = parseAllowedHosts();
+  const explicit = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  const fallbackBaseUrl = resolvePublicBaseUrl({ env: process.env, request });
+
   const forwardedHost = request.headers
     .get("x-forwarded-host")
     ?.split(",")[0]
     ?.trim();
-  const forwardedProto = request.headers
-    .get("x-forwarded-proto")
-    ?.split(",")[0]
-    ?.trim();
+  const host = request.headers.get("host")?.trim();
+
+  if (explicit) return explicit.replace(/\/+$/, "");
+
   if (forwardedHost && isHostAllowed(forwardedHost, allowList)) {
+    const forwardedProto = request.headers
+      .get("x-forwarded-proto")
+      ?.split(",")[0]
+      ?.trim();
     return `${forwardedProto || "https"}://${forwardedHost}`;
   }
 
-  const host = request.headers.get("host")?.trim();
   if (host && isHostAllowed(host, allowList)) {
-    // The protocol on `request.url` is whatever the framework saw —
-    // reliable for bare deployments where no proxy is rewriting it.
-    const reqProto = new URL(request.url).protocol.replace(":", "");
-    return `${reqProto}://${host}`;
+    return fallbackBaseUrl;
   }
 
   // We fall through here when EITHER no Host header was present at

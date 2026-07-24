@@ -30,6 +30,7 @@ import {
   AccordionContent,
 } from '@/components/ui/accordion';
 import type { WhatsAppConfig as WhatsAppConfigType } from '@/types';
+import { buildPublicUrl } from '@/lib/public-url';
 
 const MASKED_TOKEN = '••••••••••••••••';
 
@@ -89,10 +90,7 @@ export function WhatsAppConfig() {
   const [registrationProbe, setRegistrationProbe] =
     useState<RegistrationProbe | null>(null);
 
-  const webhookUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/api/whatsapp/webhook`
-      : '';
+  const webhookUrl = buildPublicUrl('/api/whatsapp/webhook');
 
   const fetchConfig = useCallback(async (acctId: string) => {
     setLoading(true);
