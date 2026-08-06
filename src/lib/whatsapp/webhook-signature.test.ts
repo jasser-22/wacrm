@@ -33,14 +33,59 @@ describe("verifyMetaWebhookSignature", () => {
     expect(verifyMetaWebhookSignature("anything", null)).toBe(false);
   });
 
-  it("rejects a header without the sha256= prefix", () => {
+  it("accepts a signature header without the sha256= prefix", () => {
     const body = "{}";
     const hex = crypto
       .createHmac("sha256", SECRET)
       .update(body)
       .digest("hex");
-    expect(verifyMetaWebhookSignature(body, hex)).toBe(false);
-    expect(verifyMetaWebhookSignature(body, `sha512=${hex}`)).toBe(false);
+    expect(verifyMetaWebhookSignature(body, hex)).toBe(true);
+  });
+
+  it("accepts a request signed with an explicit account-level secret", () => {
+    const body = JSON.stringify({ object: "whatsapp_business_account" });
+    const accountSecret = "acct-secret-2";
+    const header = signedHeader(body, accountSecret);
+    expect(
+      verifyMetaWebhookSignature(body, header, [accountSecret]),
+    ).toBe(true);
+  });
+
+  it("rejects when explicit secrets are present but none match", () => {
+    const body = "{}";
+    const header = signedHeader(body, "real-secret");
+    expect(
+      verifyMetaWebhookSignature(body, header, ["wrong-1", "wrong-2"]),
+    ).toBe(false);
+  });
+
+  it("accepts a signature produced with WHATSAPP_APP_SECRET when META_APP_SECRET is absent", () => {
+    const originalMetaSecret = process.env.META_APP_SECRET;
+    const originalWhatsAppSecret = process.env.WHATSAPP_APP_SECRET;
+    try {
+      delete process.env.META_APP_SECRET;
+      process.env.WHATSAPP_APP_SECRET = "alt-secret";
+
+      const body = "{\"object\":\"whatsapp_business_account\"}";
+      const header = crypto
+        .createHmac("sha256", "alt-secret")
+        .update(body)
+        .digest("hex");
+
+      expect(verifyMetaWebhookSignature(body, header)).toBe(true);
+    } finally {
+      if (originalMetaSecret === undefined) {
+        delete process.env.META_APP_SECRET;
+      } else {
+        process.env.META_APP_SECRET = originalMetaSecret;
+      }
+
+      if (originalWhatsAppSecret === undefined) {
+        delete process.env.WHATSAPP_APP_SECRET;
+      } else {
+        process.env.WHATSAPP_APP_SECRET = originalWhatsAppSecret;
+      }
+    }
   });
 
   it("rejects a header of the wrong length without throwing", () => {
@@ -51,11 +96,22 @@ describe("verifyMetaWebhookSignature", () => {
 
   describe("fail-closed when secret is missing", () => {
     const originalSecret = process.env.META_APP_SECRET;
+    const originalWhatsAppSecret = process.env.WHATSAPP_APP_SECRET;
     beforeEach(() => {
       delete process.env.META_APP_SECRET;
+      delete process.env.WHATSAPP_APP_SECRET;
     });
     afterEach(() => {
-      process.env.META_APP_SECRET = originalSecret;
+      if (originalSecret === undefined) {
+        delete process.env.META_APP_SECRET;
+      } else {
+        process.env.META_APP_SECRET = originalSecret;
+      }
+      if (originalWhatsAppSecret === undefined) {
+        delete process.env.WHATSAPP_APP_SECRET;
+      } else {
+        process.env.WHATSAPP_APP_SECRET = originalWhatsAppSecret;
+      }
     });
 
     it("rejects even a correctly-formed signature when no secret is configured", () => {

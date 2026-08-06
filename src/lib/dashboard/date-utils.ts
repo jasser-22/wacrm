@@ -45,7 +45,13 @@ export function lastNDayKeys(n: number): string[] {
  * getDay() uses 0 = Sunday which is awkward for most business charts.
  */
 export function mondayIndex(d: Date): number {
-  const jsDow = d.getDay() // 0..6 with Sunday=0
+  // If the Date was likely created from a date-only string (e.g.
+  // new Date("2026-05-18")) the internal value is UTC-midnight and
+  // local components may shift the day. Detect that pattern (UTC
+  // hours === 0 but local hours !== 0) and use UTC day-of-week so a
+  // date-only literal maps to the expected calendar day.
+  const isDateOnlyUTC = d.getUTCHours() === 0 && d.getHours() !== 0
+  const jsDow = isDateOnlyUTC ? d.getUTCDay() : new Date(d.getFullYear(), d.getMonth(), d.getDate()).getDay()
   return (jsDow + 6) % 7
 }
 

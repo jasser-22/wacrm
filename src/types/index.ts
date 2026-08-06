@@ -272,6 +272,7 @@ export interface WhatsAppConfig {
   phone_number_id: string;
   waba_id?: string;
   access_token: string;
+  app_secret?: string;
   verify_token?: string;
   status: 'connected' | 'disconnected';
   connected_at?: string;
@@ -445,7 +446,9 @@ export type AutomationStepType =
   | 'send_message'
   | 'send_buttons'
   | 'send_list'
+  | 'send_menu'
   | 'send_template'
+  | 'create_order'
   | 'add_tag'
   | 'remove_tag'
   | 'assign_conversation'
@@ -505,6 +508,19 @@ export interface SendTemplateStepConfig {
   variables?: Record<string, string>;
 }
 
+export interface SendMenuStepConfig {
+  menu_id: string;
+  /** Optional rendering overrides */
+  button_label?: string;
+  body?: string;
+  header?: string;
+  footer?: string;
+  /** 'list' (default) or 'buttons' */
+  layout?: 'list' | 'buttons';
+  /** Max items to include (capped to Meta limits) */
+  max_items?: number;
+}
+
 export interface TagStepConfig {
   tag_id: string;
 }
@@ -532,6 +548,20 @@ export interface CreateDealStepConfig {
   stage_id: string;
   title: string;
   value?: number;
+}
+
+export interface CreateOrderItemConfig {
+  product_id?: string;
+  title: string;
+  quantity: number;
+  unit_price: number;
+}
+
+export interface CreateOrderStepConfig {
+  contact_id?: string; // optional override; engine will use current contact if absent
+  items: CreateOrderItemConfig[];
+  currency?: string;
+  external_reference?: string | null;
 }
 
 export interface WaitStepConfig {
@@ -563,6 +593,7 @@ export type AutomationStepConfig =
   | SendMessageStepConfig
   | SendButtonsStepConfig
   | SendListStepConfig
+  | SendMenuStepConfig
   | SendTemplateStepConfig
   | TagStepConfig
   | AssignConversationStepConfig

@@ -33,6 +33,7 @@ import type { WhatsAppConfig as WhatsAppConfigType } from '@/types';
 import { buildPublicUrl } from '@/lib/public-url';
 
 const MASKED_TOKEN = '••••••••••••••••';
+const MASKED_SECRET = '••••••••••••••••';
 
 type ConnectionStatus = 'connected' | 'disconnected' | 'unknown';
 type ResetReason = 'token_corrupted' | 'meta_api_error' | null;
@@ -67,9 +68,11 @@ export function WhatsAppConfig() {
   const [phoneNumberId, setPhoneNumberId] = useState('');
   const [wabaId, setWabaId] = useState('');
   const [accessToken, setAccessToken] = useState('');
+  const [appSecret, setAppSecret] = useState('');
   const [verifyToken, setVerifyToken] = useState('');
   const [pin, setPin] = useState('');
   const [tokenEdited, setTokenEdited] = useState(false);
+  const [appSecretEdited, setAppSecretEdited] = useState(false);
 
   // True once /register has succeeded on Meta's side (timestamp set
   // in the row). When false, the saved config is metadata-only and
@@ -116,17 +119,21 @@ export function WhatsAppConfig() {
         setPhoneNumberId(data.phone_number_id || '');
         setWabaId(data.waba_id || '');
         setAccessToken(MASKED_TOKEN);
+        setAppSecret(data.app_secret ? MASKED_SECRET : '');
         setVerifyToken('');
         setPin('');
         setTokenEdited(false);
+        setAppSecretEdited(false);
       } else {
         setConfig(null);
         setPhoneNumberId('');
         setWabaId('');
         setAccessToken('');
+        setAppSecret('');
         setVerifyToken('');
         setPin('');
         setTokenEdited(false);
+        setAppSecretEdited(false);
       }
       // Clear any stale probe result when reloading the row.
       setRegistrationProbe(null);
@@ -217,6 +224,12 @@ export function WhatsAppConfig() {
         toast.error('Please re-enter the Access Token to save changes');
         setSaving(false);
         return;
+      }
+
+      // Optional per-account App Secret for multi-App webhook signature
+      // verification. Keep the existing stored secret when untouched.
+      if (appSecretEdited && appSecret !== MASKED_SECRET && appSecret.trim()) {
+        payload.app_secret = appSecret.trim();
       }
 
       const res = await fetch('/api/whatsapp/config', {
@@ -351,8 +364,10 @@ export function WhatsAppConfig() {
       setPhoneNumberId('');
       setWabaId('');
       setAccessToken('');
+      setAppSecret('');
       setVerifyToken('');
       setTokenEdited(false);
+      setAppSecretEdited(false);
       setConnectionStatus('disconnected');
       setResetReason(null);
       setStatusMessage('');
@@ -613,6 +628,34 @@ export function WhatsAppConfig() {
                   {t('tokenHidden')}
                 </p>
               )}
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-muted-foreground">{t('metaAppSecret')}</Label>
+              <Input
+                type="password"
+                placeholder={t('metaAppSecretPlaceholder')}
+                value={appSecret}
+                onChange={(e) => {
+                  setAppSecret(e.target.value);
+                  setAppSecretEdited(true);
+                }}
+                onFocus={() => {
+                  if (appSecret === MASKED_SECRET) {
+                    setAppSecret('');
+                    setAppSecretEdited(true);
+                  }
+                }}
+                className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
+              />
+              {config?.app_secret && !appSecretEdited && (
+                <p className="text-xs text-muted-foreground">
+                  {t('metaAppSecretHidden')}
+                </p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                {t('metaAppSecretHint')}
+              </p>
             </div>
 
             <div className="space-y-2">

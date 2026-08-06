@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ModeToggle } from "@/components/layout/mode-toggle";
+import { Globe } from "lucide-react";
 
 const pageTitles: Record<string, string> = {
   "/dashboard": "dashboard",
@@ -75,6 +76,33 @@ export function Header({ onOpenSidebar }: HeaderProps) {
 
       <div className="flex items-center gap-1 sm:gap-2">
         <ModeToggle />
+
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            className="inline-flex items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-muted/70 focus:bg-muted/70 focus:outline-none"
+            aria-label="Select language"
+          >
+            <Globe className="h-4 w-4 text-muted-foreground" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" sideOffset={6} className="min-w-28 bg-popover text-popover-foreground ring-border">
+            <DropdownMenuItem
+              onClick={() => {
+                document.cookie = `locale=en; path=/; max-age=${60 * 60 * 24 * 365}`;
+                window.location.reload();
+              }}
+            >
+              English
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => {
+                document.cookie = `locale=es; path=/; max-age=${60 * 60 * 24 * 365}`;
+                window.location.reload();
+              }}
+            >
+              Español
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
         <DropdownMenu>
         <DropdownMenuTrigger

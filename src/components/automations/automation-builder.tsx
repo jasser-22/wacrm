@@ -101,12 +101,14 @@ const STEP_META: Record<AutomationStepType, StepMeta> = {
   send_message: { label: "send_message", icon: MessageSquare, border: "border-l-primary" },
   send_buttons: { label: "send_buttons", icon: MousePointerClick, border: "border-l-primary" },
   send_list: { label: "send_list", icon: List, border: "border-l-primary" },
+  send_menu: { label: "send_menu", icon: List, border: "border-l-primary" },
   send_template: { label: "send_template", icon: FileText, border: "border-l-primary" },
   add_tag: { label: "add_tag", icon: Tag, border: "border-l-primary" },
   remove_tag: { label: "remove_tag", icon: TagIcon, border: "border-l-primary" },
   assign_conversation: { label: "assign_conversation", icon: UserCheck, border: "border-l-primary" },
   update_contact_field: { label: "update_contact_field", icon: PencilLine, border: "border-l-primary" },
   create_deal: { label: "create_deal", icon: Briefcase, border: "border-l-primary" },
+  create_order: { label: "create_order", icon: Briefcase, border: "border-l-primary" },
   wait: { label: "wait", icon: Hourglass, border: "border-l-border" },
   condition: { label: "condition", icon: GitBranch, border: "border-l-amber-500" },
   send_webhook: { label: "send_webhook", icon: Webhook, border: "border-l-primary" },
@@ -117,6 +119,7 @@ const ADDABLE_STEPS: AutomationStepType[] = [
   "send_message",
   "send_buttons",
   "send_list",
+  "send_menu",
   "send_template",
   "add_tag",
   "remove_tag",
@@ -169,6 +172,8 @@ function blankConfig(type: AutomationStepType): Record<string, unknown> {
       return toStepConfig(blankButtonsPayload())
     case "send_list":
       return toStepConfig(blankListPayload())
+    case "send_menu":
+      return { menu_id: "", button_label: "Ver menú", header: "", body: "", footer: "", layout: "list" }
     case "send_template":
       return { template_name: "", language: "en_US" }
     case "add_tag":
@@ -210,6 +215,7 @@ interface AutomationResources {
   customFields: CustomField[]
   pipelines: PipelineOption[]
   stages: PipelineStageOption[]
+  menus: { id: string; name: string }[]
 }
 
 interface PipelineOption {
@@ -231,6 +237,7 @@ const ResourcesContext = createContext<AutomationResources>({
   customFields: [],
   pipelines: [],
   stages: [],
+  menus: [],
 })
 
 function useResources(): AutomationResources {
@@ -244,6 +251,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
   const [customFields, setCustomFields] = useState<CustomField[]>([])
   const [pipelines, setPipelines] = useState<PipelineOption[]>([])
   const [stages, setStages] = useState<PipelineStageOption[]>([])
+  const [menus, setMenus] = useState<{ id: string; name: string }[]>([])
 
   useEffect(() => {
     let cancelled = false
@@ -254,7 +262,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
     // actually be sent (anything else 400s at send time), matching the
     // broadcast picker.
     void (async () => {
-      const [tagsRes, templatesRes, customFieldsRes, pipelinesRes, stagesRes] =
+      const [tagsRes, templatesRes, customFieldsRes, pipelinesRes, stagesRes, menusRes] =
         await Promise.all([
           supabase.from("tags").select("*").order("name"),
           supabase
@@ -268,6 +276,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
             .from("pipeline_stages")
             .select("id, name, pipeline_id, position")
             .order("position"),
+          supabase.from("menus").select("id, name").order("name"),
         ])
       if (cancelled) return
       setTags((tagsRes.data as TagRecord[] | null) ?? [])
@@ -275,6 +284,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
       setCustomFields((customFieldsRes.data as CustomField[] | null) ?? [])
       setPipelines((pipelinesRes.data as PipelineOption[] | null) ?? [])
       setStages((stagesRes.data as PipelineStageOption[] | null) ?? [])
+      setMenus((menusRes.data as { id: string; name: string }[] | null) ?? [])
     })()
 
     // Members go through the API so we inherit its email-visibility
@@ -298,7 +308,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
 
   return (
     <ResourcesContext.Provider
-      value={{ tags, members, templates, customFields, pipelines, stages }}
+      value={{ tags, members, templates, customFields, pipelines, stages, menus }}
     >
       {children}
     </ResourcesContext.Provider>
@@ -440,6 +450,78 @@ function AgentSelect({
         <option value={value}>{t("agents.unknown", { id: value })}</option>
       )}
     </select>
+  )
+}
+
+function MenuSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { menus } = useResources()
+  if (menus.length === 0) {
+    return (
+      <Input
+        placeholder="menu id"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="bg-muted text-foreground"
+      />
+    )
+  }
+  const selected = menus.find((m) => m.id === value)
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={SELECT_CLASS}
+    >
+      <option value="">Select menu</option>
+      {menus.map((m) => (
+        <option key={m.id} value={m.id}>
+          {m.name}
+        </option>
+      ))}
+      {value && !selected && <option value={value}>{`Unknown (${value})`}</option>}
+    </select>
+  )
+}
+
+function MenuPreview({ menuId }: { menuId: string }) {
+  const [items, setItems] = useState<any[] | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    if (!menuId) return
+    let cancelled = false
+    void (async () => {
+      setLoading(true)
+      const res = await fetch(`/api/menus/${menuId}`)
+      if (!res.ok) {
+        if (!cancelled) setItems([])
+        setLoading(false)
+        return
+      }
+      const json = await res.json()
+      if (!cancelled) setItems(json.items ?? [])
+      setLoading(false)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [menuId])
+
+  if (!menuId) return <div className="text-sm text-muted-foreground">No menu selected</div>
+  if (loading) return <div className="text-sm text-muted-foreground">Loading menu preview...</div>
+  if (!items || items.length === 0) return <div className="text-sm text-muted-foreground">No items</div>
+  return (
+    <div className="space-y-2">
+      {items.map((it) => (
+        <div key={it.id} className="flex items-center justify-between rounded border border-border p-2">
+          <div>
+            <div className="font-medium">{it.name}</div>
+            {it.description && <div className="text-sm text-muted-foreground">{it.description}</div>}
+          </div>
+          <div className="text-sm text-muted-foreground">{it.price != null ? `$${it.price}` : ''}</div>
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -1127,6 +1209,12 @@ function StepRenderer({
                 step={step}
                 onChange={(next) => props.updateStep(path, () => next)}
               />
+              {step.step_type === "send_menu" && (
+                <div className="mt-3">
+                  <div className="mb-2 text-xs font-medium text-muted-foreground">Preview</div>
+                  <MenuPreview menuId={(step.step_config.menu_id as string) ?? ""} />
+                </div>
+              )}
               <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-3">
                 <div className="flex gap-1">
                   <Button
@@ -1312,6 +1400,41 @@ function StepEditor({
           onChange={(patch) => set(patch)}
           t={t}
         />
+      )
+    case "send_menu":
+      return (
+        <>
+          <FieldBlock label={t("config.menuLabel") || "Menu"}>
+            <MenuSelect
+              value={(cfg.menu_id as string) ?? ""}
+              onChange={(v) => set({ menu_id: v })}
+            />
+          </FieldBlock>
+          <FieldBlock label={t("config.buttonLabel") || "Button label"}>
+            <Input
+              value={(cfg.button_label as string) ?? ""}
+              onChange={(e) => set({ button_label: e.target.value })}
+              className="bg-muted text-foreground"
+            />
+          </FieldBlock>
+          <FieldBlock label={t("config.bodyLabel") || "Body"}>
+            <Textarea
+              value={(cfg.body as string) ?? ""}
+              onChange={(e) => set({ body: e.target.value })}
+              className="min-h-20 bg-muted text-foreground"
+            />
+          </FieldBlock>
+          <FieldBlock label={t("config.layoutLabel") || "Layout"}>
+            <select
+              value={(cfg.layout as string) ?? "list"}
+              onChange={(e) => set({ layout: e.target.value })}
+              className={SELECT_CLASS}
+            >
+              <option value="list">List</option>
+              <option value="buttons">Buttons</option>
+            </select>
+          </FieldBlock>
+        </>
       )
     case "add_tag":
     case "remove_tag":
@@ -1515,6 +1638,8 @@ function previewFor(step: BuilderStep): string {
       return interactivePayloadPreviewText(asInteractive(step.step_config)) || "no body yet"
     case "send_template":
       return (step.step_config.template_name as string) || "pick a template"
+    case "send_menu":
+      return (step.step_config.menu_id as string) ? `Menu: ${step.step_config.menu_id as string}` : "pick a menu"
     case "wait":
       return `${step.step_config.amount ?? "?"} ${step.step_config.unit ?? ""}`
     case "condition":

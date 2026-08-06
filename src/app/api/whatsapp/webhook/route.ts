@@ -86,6 +86,60 @@ interface WhatsAppWebhookEntry {
   }>
 }
 
+function extractPhoneNumberIdsFromRawWebhook(rawBody: string): string[] {
+  try {
+    const parsed = JSON.parse(rawBody) as {
+      entry?: Array<{
+        changes?: Array<{
+          value?: { metadata?: { phone_number_id?: string } }
+        }>
+      }>
+    }
+
+    const ids = new Set<string>()
+    for (const entry of parsed.entry ?? []) {
+      for (const change of entry.changes ?? []) {
+        const id = change.value?.metadata?.phone_number_id
+        if (id && typeof id === 'string') ids.add(id)
+      }
+    }
+    return Array.from(ids)
+  } catch {
+    return []
+  }
+}
+
+async function resolveAccountAppSecrets(phoneNumberIds: string[]): Promise<string[]> {
+  if (phoneNumberIds.length === 0) return []
+
+  const { data, error } = await supabaseAdmin()
+    .from('whatsapp_config')
+    .select('phone_number_id, account_id, app_secret')
+    .in('phone_number_id', phoneNumberIds)
+
+  if (error || !data) {
+    console.warn('[webhook] failed to load account app secrets for signature verification', {
+      phoneNumberIds,
+      error: error?.message,
+    })
+    return []
+  }
+
+  const secrets: string[] = []
+  for (const row of data as Array<{ app_secret: string | null }>) {
+    if (!row.app_secret) continue
+    try {
+      secrets.push(decrypt(row.app_secret))
+    } catch (err) {
+      console.warn('[webhook] failed to decrypt account app secret', {
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+
+  return secrets
+}
+
 // GET - Webhook verification
 export async function GET(request: Request) {
   try {
@@ -173,22 +227,56 @@ export async function POST(request: Request) {
   // Read raw body first so we can HMAC-verify the exact bytes Meta
   // signed. request.json() would re-encode and break the signature.
   const rawBody = await request.text()
-  const signature = request.headers.get('x-hub-signature-256')
+  const signature = request.headers.get('x-hub-signature-256') ?? request.headers.get('x-hub-signature')
 
-  if (!verifyMetaWebhookSignature(rawBody, signature)) {
+  console.log('[webhook] POST received', {
+    contentType: request.headers.get('content-type'),
+    signaturePresent: Boolean(signature),
+    bodyLength: rawBody.length,
+    bodyPreview: rawBody.slice(0, 800),
+  })
+
+  let signatureValid = verifyMetaWebhookSignature(rawBody, signature)
+  let accountSecretCount = 0
+  let candidatePhoneIds: string[] = []
+
+  // Multi-App support: when the global env secret does not match,
+  // retry verification against the app_secret stored for the
+  // phone_number_id(s) in this payload.
+  if (!signatureValid) {
+    candidatePhoneIds = extractPhoneNumberIdsFromRawWebhook(rawBody)
+    const accountSecrets = await resolveAccountAppSecrets(candidatePhoneIds)
+    accountSecretCount = accountSecrets.length
+    if (accountSecrets.length > 0) {
+      signatureValid = verifyMetaWebhookSignature(rawBody, signature, accountSecrets)
+    }
+  }
+
+  if (!signatureValid) {
     // 401 (not 200) — we want Meta's delivery dashboard to show failures
     // loudly if a misconfiguration causes signatures to stop matching,
     // rather than silently eating events.
-    console.warn('[webhook] rejected request with invalid signature')
+    console.warn('[webhook] rejected request with invalid signature', {
+      header: signature,
+      candidatePhoneIds,
+      accountSecretCount,
+      bodyPreview: rawBody.slice(0, 800),
+    })
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
   }
 
   let body: { entry?: WhatsAppWebhookEntry[] }
   try {
     body = JSON.parse(rawBody)
-  } catch {
+  } catch (error) {
+    console.error('[webhook] invalid JSON payload', error)
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
   }
+
+  console.log('[webhook] parsed payload', {
+    entryCount: body.entry?.length ?? 0,
+    changeCount: body.entry?.reduce((sum, entry) => sum + (entry.changes?.length ?? 0), 0) ?? 0,
+  })
 
   // Process AFTER the response so we ack Meta within their ~20s timeout
   // (a slow ack triggers Meta retries + duplicate inserts), while still
@@ -206,12 +294,15 @@ export async function POST(request: Request) {
   // maxDuration).
   after(async () => {
     try {
+      console.log('[webhook] processing payload asynchronously')
       await processWebhook(body)
+      console.log('[webhook] async processing completed')
     } catch (error) {
-      console.error('Error processing webhook:', error)
+      console.error('[webhook] async processing failed:', error)
     }
   })
 
+  console.log('[webhook] returning HTTP 200 to Meta')
   return NextResponse.json({ status: 'received' }, { status: 200 })
 }
 
@@ -243,9 +334,17 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
       }
 
       // Handle incoming messages
-      if (!value.messages || !value.contacts) continue
+      if (!value.messages || !value.contacts) {
+        console.log('[webhook] skipping change without messages/contacts', {
+          field: change.field,
+          hasMessages: Boolean(value.messages),
+          hasContacts: Boolean(value.contacts),
+        })
+        continue
+      }
 
       const phoneNumberId = value.metadata.phone_number_id
+      console.log('[webhook] resolving config for phone_number_id', phoneNumberId)
 
       // Find user's config by phone_number_id. `.single()` returns
       // PGRST116 for both 0 rows AND ≥2 rows — distinguish them so
@@ -283,12 +382,33 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
       }
 
       const config = configRows[0]
+      console.log('[webhook] matched whatsapp_config row', {
+        accountId: config.account_id,
+        userId: config.user_id,
+        phoneNumberId,
+      })
 
-      const decryptedAccessToken = decrypt(config.access_token)
+      let decryptedAccessToken: string | null = null
+      try {
+        decryptedAccessToken = decrypt(config.access_token)
+      } catch (error) {
+        console.warn('[webhook] failed to decrypt access token for inbound processing', {
+          phoneNumberId,
+          accountId: config.account_id,
+          error: error instanceof Error ? error.message : error,
+        })
+      }
 
       for (let i = 0; i < value.messages.length; i++) {
         const message = value.messages[i]
         const contact = value.contacts[i] || value.contacts[0]
+
+        console.log('[webhook] processing inbound message', {
+          messageId: message.id,
+          from: message.from,
+          type: message.type,
+          timestamp: message.timestamp,
+        })
 
         await processMessage(
           message,
@@ -568,7 +688,7 @@ async function processMessage(
   // (contacts, conversations). Always the admin who saved the
   // WhatsApp config; the choice is arbitrary post-017 but stable.
   configOwnerUserId: string,
-  accessToken: string
+  accessToken: string | null
 ) {
   const senderPhone = normalizePhone(message.from)
   const contactName = contact.profile.name
@@ -666,6 +786,13 @@ async function processMessage(
     .eq('sender_type', 'customer')
   const isFirstInboundMessage = (priorCustomerMsgCount ?? 0) === 0
 
+  console.log('[webhook] storing inbound message', {
+    conversationId: conversation.id,
+    contactId: contactRecord.id,
+    messageId: message.id,
+    contentType,
+  })
+
   const { error: msgError } = await supabaseAdmin().from('messages').insert({
     conversation_id: conversation.id,
     sender_type: 'customer',
@@ -686,6 +813,12 @@ async function processMessage(
     console.error('Error inserting message:', msgError)
     return
   }
+
+  console.log('[webhook] inbound message stored', {
+    conversationId: conversation.id,
+    messageId: message.id,
+    contentType,
+  })
 
   // Update conversation
   const { error: convError } = await supabaseAdmin()
@@ -828,7 +961,7 @@ async function processMessage(
 
 async function parseMessageContent(
   message: WhatsAppMessage,
-  accessToken: string
+  accessToken: string | null
 ): Promise<{
   contentText: string | null
   mediaUrl: string | null
@@ -849,6 +982,13 @@ async function parseMessageContent(
   const verifyAndBuildUrl = async (
     mediaId: string
   ): Promise<string | null> => {
+    if (!accessToken) {
+      console.warn('[webhook] skipping media verification because access token is unavailable', {
+        mediaId,
+      })
+      return null
+    }
+
     try {
       await getMediaUrl({ mediaId, accessToken })
       return `/api/whatsapp/media/${mediaId}`

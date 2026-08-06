@@ -24,6 +24,8 @@ import { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from '@/lib/contacts/tag-chain'
 import { engineSendText, engineSendTemplate, engineSendInteractive } from './meta-send'
 import { validateInteractivePayload } from '@/lib/whatsapp/interactive'
 import { isDeliverableUrl } from '@/lib/webhooks/ssrf'
+import { sendMenuAction } from './actions/send-menu'
+import { createOrderAction } from './actions/create-order'
 
 // ------------------------------------------------------------
 // Public API
@@ -387,6 +389,20 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
       return `interactive sent via Meta (${whatsapp_message_id})`
     }
 
+    case 'send_menu': {
+      const cfg = step.step_config as any
+      if (!args.contactId) throw new Error('send_menu needs a contact')
+      const conversationId = await resolveConversationId(args)
+      const detail = await sendMenuAction({
+        automationAccountId: args.automation.account_id,
+        automationUserId: args.automation.user_id,
+        conversationId,
+        contactId: args.contactId,
+        config: cfg,
+      })
+      return detail
+    }
+
     case 'send_template': {
       const cfg = step.step_config as SendTemplateStepConfig
       if (!args.contactId) throw new Error('send_template needs a contact')
@@ -574,6 +590,17 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         status: 'open',
       })
       return 'deal created'
+    }
+
+    case 'create_order': {
+      const cfg = step.step_config as any
+      const res = await createOrderAction({
+        automationAccountId: args.automation.account_id,
+        automationUserId: args.automation.user_id,
+        contactId: args.contactId,
+        config: cfg,
+      })
+      return `order ${res.orderId} created (total ${res.total})`
     }
 
     case 'send_webhook': {
