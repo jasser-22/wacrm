@@ -86,60 +86,6 @@ interface WhatsAppWebhookEntry {
   }>
 }
 
-function extractPhoneNumberIdsFromRawWebhook(rawBody: string): string[] {
-  try {
-    const parsed = JSON.parse(rawBody) as {
-      entry?: Array<{
-        changes?: Array<{
-          value?: { metadata?: { phone_number_id?: string } }
-        }>
-      }>
-    }
-
-    const ids = new Set<string>()
-    for (const entry of parsed.entry ?? []) {
-      for (const change of entry.changes ?? []) {
-        const id = change.value?.metadata?.phone_number_id
-        if (id && typeof id === 'string') ids.add(id)
-      }
-    }
-    return Array.from(ids)
-  } catch {
-    return []
-  }
-}
-
-async function resolveAccountAppSecrets(phoneNumberIds: string[]): Promise<string[]> {
-  if (phoneNumberIds.length === 0) return []
-
-  const { data, error } = await supabaseAdmin()
-    .from('whatsapp_config')
-    .select('phone_number_id, account_id, app_secret')
-    .in('phone_number_id', phoneNumberIds)
-
-  if (error || !data) {
-    console.warn('[webhook] failed to load account app secrets for signature verification', {
-      phoneNumberIds,
-      error: error?.message,
-    })
-    return []
-  }
-
-  const secrets: string[] = []
-  for (const row of data as Array<{ app_secret: string | null }>) {
-    if (!row.app_secret) continue
-    try {
-      secrets.push(decrypt(row.app_secret))
-    } catch (err) {
-      console.warn('[webhook] failed to decrypt account app secret', {
-        error: err instanceof Error ? err.message : String(err),
-      })
-    }
-  }
-
-  return secrets
-}
-
 // GET - Webhook verification
 export async function GET(request: Request) {
   try {
@@ -236,30 +182,12 @@ export async function POST(request: Request) {
     bodyPreview: rawBody.slice(0, 800),
   })
 
-  let signatureValid = verifyMetaWebhookSignature(rawBody, signature)
-  let accountSecretCount = 0
-  let candidatePhoneIds: string[] = []
-
-  // Multi-App support: when the global env secret does not match,
-  // retry verification against the app_secret stored for the
-  // phone_number_id(s) in this payload.
-  if (!signatureValid) {
-    candidatePhoneIds = extractPhoneNumberIdsFromRawWebhook(rawBody)
-    const accountSecrets = await resolveAccountAppSecrets(candidatePhoneIds)
-    accountSecretCount = accountSecrets.length
-    if (accountSecrets.length > 0) {
-      signatureValid = verifyMetaWebhookSignature(rawBody, signature, accountSecrets)
-    }
-  }
-
-  if (!signatureValid) {
+  if (!verifyMetaWebhookSignature(rawBody, signature)) {
     // 401 (not 200) — we want Meta's delivery dashboard to show failures
     // loudly if a misconfiguration causes signatures to stop matching,
     // rather than silently eating events.
     console.warn('[webhook] rejected request with invalid signature', {
       header: signature,
-      candidatePhoneIds,
-      accountSecretCount,
       bodyPreview: rawBody.slice(0, 800),
     })
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })

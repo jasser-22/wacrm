@@ -1,20 +1,5 @@
 import crypto from 'node:crypto'
 
-function normalizeCandidateSecrets(explicitSecrets?: string[]): string[] {
-  const envSecrets = [
-    process.env.META_APP_SECRET,
-    process.env.WHATSAPP_APP_SECRET,
-  ].filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
-
-  const provided = (explicitSecrets ?? []).filter(
-    (s): s is string => typeof s === 'string' && s.trim().length > 0,
-  )
-
-  // Keep deterministic order while deduplicating.
-  const all = [...provided, ...envSecrets]
-  return all.filter((secret, idx) => all.indexOf(secret) === idx)
-}
-
 /**
  * Verify the HMAC-SHA256 signature Meta attaches to webhook POSTs.
  *
@@ -27,21 +12,21 @@ function normalizeCandidateSecrets(explicitSecrets?: string[]): string[] {
  *   https://developers.facebook.com/docs/graph-api/webhooks/getting-started#verify-payloads
  *
  * Contract:
- *   At least one secret must be available either from explicitSecrets
- *   (account-level secret loaded by the route) or from global env
- *   (`META_APP_SECRET` / `WHATSAPP_APP_SECRET`). If no secret exists,
- *   we fail closed and reject every request.
+ *   `META_APP_SECRET` is **required**. If it's missing we fail closed —
+ *   every request is rejected until the operator configures the
+ *   secret. A previous version fell open with a warning log, which is
+ *   unsafe for a public template: anyone who forgets the env var would
+ *   be running a fully spoofable webhook.
  */
 export function verifyMetaWebhookSignature(
   rawBody: string,
   signatureHeader: string | null,
-  explicitSecrets?: string[],
 ): boolean {
-  const secrets = normalizeCandidateSecrets(explicitSecrets)
-  if (secrets.length === 0) {
+  const secret = process.env.META_APP_SECRET ?? process.env.WHATSAPP_APP_SECRET
+  if (!secret) {
     console.error(
       '[webhook] META_APP_SECRET/WHATSAPP_APP_SECRET is not set — rejecting request. ' +
-        'Configure a global env secret or save an account-level app secret ' +
+        'Configure the env var (Meta → App Settings → Basic → App Secret) ' +
         'to enable signature verification.',
     )
     return false
@@ -54,20 +39,11 @@ export function verifyMetaWebhookSignature(
     ? normalizedHeader.slice('sha256='.length)
     : normalizedHeader
 
-  const signatureBytes = Buffer.from(headerValue)
+  const expectedHex = crypto.createHmac('sha256', secret).update(rawBody).digest('hex')
 
-  for (const secret of secrets) {
-    const expectedHex = crypto
-      .createHmac('sha256', secret)
-      .update(rawBody)
-      .digest('hex')
-    const expectedBytes = Buffer.from(expectedHex)
-    // timingSafeEqual throws on length mismatch.
-    if (signatureBytes.length !== expectedBytes.length) continue
-    if (crypto.timingSafeEqual(signatureBytes, expectedBytes)) {
-      return true
-    }
-  }
-
-  return false
+  const a = Buffer.from(headerValue)
+  const b = Buffer.from(expectedHex)
+  // Bail if lengths differ — timingSafeEqual throws otherwise.
+  if (a.length !== b.length) return false
+  return crypto.timingSafeEqual(a, b)
 }
