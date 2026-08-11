@@ -64,6 +64,13 @@ import { interactivePayloadPreviewText } from "@/lib/whatsapp/interactive"
 import { createClient } from "@/lib/supabase/client"
 import { cn } from "@/lib/utils"
 
+type MenuPreviewItem = {
+  id: string
+  name: string
+  description?: string | null
+  price?: number | null
+}
+
 // ------------------------------------------------------------
 // Types (builder-local — mirror the flattened rows we POST)
 // ------------------------------------------------------------
@@ -484,7 +491,7 @@ function MenuSelect({ value, onChange }: { value: string; onChange: (v: string) 
 }
 
 function MenuPreview({ menuId }: { menuId: string }) {
-  const [items, setItems] = useState<any[] | null>(null)
+  const [items, setItems] = useState<MenuPreviewItem[] | null>(null)
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {

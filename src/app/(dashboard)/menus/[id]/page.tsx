@@ -7,13 +7,22 @@ import { Button } from "@/components/ui/button"
 import { toast } from "sonner"
 import { useTranslations } from "next-intl"
 
+type MenuItem = {
+  id: string
+  name: string
+  description?: string | null
+  price?: number | null
+}
+
+type MenuItemPatch = Partial<Pick<MenuItem, "name" | "description" | "price">>
+
 export default function MenuDetailPage({ params }: { params: { id: string } }) {
   const t = useTranslations("Menus.page")
   const { id } = params
   const router = useRouter()
 
   const [menu, setMenu] = useState<{ id: string; name: string; description?: string } | null>(null)
-  const [items, setItems] = useState<any[]>([])
+  const [items, setItems] = useState<MenuItem[]>([])
   const [loading, setLoading] = useState(true)
 
   const [name, setName] = useState("")
@@ -44,7 +53,7 @@ export default function MenuDetailPage({ params }: { params: { id: string } }) {
     const nm = name.trim()
     if (!nm) return
     setCreating(true)
-    const body: any = { menu_id: id, name: nm }
+    const body: { menu_id: string; name: string; price?: number } = { menu_id: id, name: nm }
     if (price !== "") body.price = Number(price)
     const res = await fetch('/api/menu-items', { method: 'POST', body: JSON.stringify(body) })
     const json = await res.json()
@@ -72,7 +81,7 @@ export default function MenuDetailPage({ params }: { params: { id: string } }) {
     toast.success(t('toastDeleted') || 'Deleted')
   }
 
-  async function handleUpdate(itemId: string, patch: Record<string, any>) {
+  async function handleUpdate(itemId: string, patch: MenuItemPatch) {
     const res = await fetch(`/api/menu-items/${itemId}`, { method: 'PATCH', body: JSON.stringify(patch) })
     const json = await res.json()
     if (!res.ok) {
@@ -98,7 +107,7 @@ export default function MenuDetailPage({ params }: { params: { id: string } }) {
       <div className="grid grid-cols-1 gap-3">
         <div className="flex gap-2">
           <Input placeholder={t('itemName') || 'Item name'} value={name} onChange={(e) => setName(e.target.value)} />
-          <Input placeholder={t('price') || 'Price'} type="number" value={price as any} onChange={(e) => setPrice(e.target.value === '' ? '' : Number(e.target.value))} />
+          <Input placeholder={t('price') || 'Price'} type="number" value={price} onChange={(e) => setPrice(e.target.value === '' ? '' : Number(e.target.value))} />
           <Button onClick={handleCreate} disabled={creating || !name}>{t('create') || 'Create'}</Button>
         </div>
 

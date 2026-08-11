@@ -16,7 +16,9 @@ import type {
   UpdateContactFieldStepConfig,
   WaitStepConfig,
   CreateDealStepConfig,
+  CreateOrderStepConfig,
   AssignConversationStepConfig,
+  SendMenuStepConfig,
 } from '@/types'
 import { supabaseAdmin } from './admin-client'
 import { addContactTagIfAbsent } from '@/lib/contacts/tag-write'
@@ -390,7 +392,7 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
     }
 
     case 'send_menu': {
-      const cfg = step.step_config as any
+      const cfg = step.step_config as SendMenuStepConfig
       if (!args.contactId) throw new Error('send_menu needs a contact')
       const conversationId = await resolveConversationId(args)
       const detail = await sendMenuAction({
@@ -593,7 +595,7 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
     }
 
     case 'create_order': {
-      const cfg = step.step_config as any
+      const cfg = step.step_config as CreateOrderStepConfig
       const res = await createOrderAction({
         automationAccountId: args.automation.account_id,
         automationUserId: args.automation.user_id,

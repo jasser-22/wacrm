@@ -599,6 +599,7 @@ export type AutomationStepConfig =
   | AssignConversationStepConfig
   | UpdateContactFieldStepConfig
   | CreateDealStepConfig
+  | CreateOrderStepConfig
   | WaitStepConfig
   | ConditionStepConfig
   | SendWebhookStepConfig

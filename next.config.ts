@@ -65,6 +65,16 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   /**
+   * Keep the metadata render mode stable between the server response and
+   * client hydration. Some embedded browsers/proxies include a crawler token
+   * in their User-Agent, which makes Next render blocking metadata on the
+   * server while the client expects streaming metadata. That produces the
+   * `next_metadata_boundary` hydration mismatch. The dashboard is private
+   * and has static metadata, so streaming it for every user agent is safe.
+   */
+  htmlLimitedBots: /$a/,
+
+  /**
    * Cross-origin dev access (Next.js 16).
    *
    * Next 16 blocks requests to dev-only resources (`/_next/*` internals,
