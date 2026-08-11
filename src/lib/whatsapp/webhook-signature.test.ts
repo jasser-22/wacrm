@@ -71,6 +71,15 @@ describe("verifyMetaWebhookSignature", () => {
     }
   });
 
+  it("accepts an explicitly provided secret even when env vars differ", () => {
+    const body = '{"object":"whatsapp_business_account"}';
+    const header = signedHeader(body, "explicit-secret");
+
+    expect(
+      verifyMetaWebhookSignature(body, header, "explicit-secret"),
+    ).toBe(true);
+  });
+
   it("rejects a header of the wrong length without throwing", () => {
     // timingSafeEqual would throw on length mismatch — the guard inside
     // the verifier should catch this and return false instead.

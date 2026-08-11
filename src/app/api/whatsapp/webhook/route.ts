@@ -5,6 +5,10 @@ import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
 import { normalizePhone } from '@/lib/whatsapp/phone-utils'
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
 import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
+import {
+  resolveMetaWebhookSecret,
+  type WhatsAppWebhookBody,
+} from '@/lib/whatsapp/webhook-secret'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
@@ -182,7 +186,49 @@ export async function POST(request: Request) {
     bodyPreview: rawBody.slice(0, 800),
   })
 
-  if (!verifyMetaWebhookSignature(rawBody, signature)) {
+  let body: { entry?: WhatsAppWebhookEntry[] }
+  try {
+    body = JSON.parse(rawBody)
+  } catch (error) {
+    console.error('[webhook] invalid JSON payload', error)
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
+  }
+
+  const webhookSecret = await resolveMetaWebhookSecret(
+    body,
+    async (phoneNumberId) => {
+      const { data, error } = await supabaseAdmin()
+        .from('whatsapp_config')
+        .select('app_secret')
+        .eq('phone_number_id', phoneNumberId)
+        .maybeSingle()
+
+      if (error) {
+        console.warn('[webhook] failed to load Meta app secret for phone number', {
+          phoneNumberId,
+          error,
+        })
+        return undefined
+      }
+
+      if (!data?.app_secret) {
+        return undefined
+      }
+
+      try {
+        return decrypt(data.app_secret)
+      } catch (err) {
+        console.warn('[webhook] failed to decrypt Meta app secret', {
+          phoneNumberId,
+          error: err instanceof Error ? err.message : err,
+        })
+        return undefined
+      }
+    },
+    process.env.META_APP_SECRET ?? process.env.WHATSAPP_APP_SECRET,
+  )
+
+  if (!verifyMetaWebhookSignature(rawBody, signature, webhookSecret)) {
     // 401 (not 200) — we want Meta's delivery dashboard to show failures
     // loudly if a misconfiguration causes signatures to stop matching,
     // rather than silently eating events.
@@ -191,14 +237,6 @@ export async function POST(request: Request) {
       bodyPreview: rawBody.slice(0, 800),
     })
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
-  }
-
-  let body: { entry?: WhatsAppWebhookEntry[] }
-  try {
-    body = JSON.parse(rawBody)
-  } catch (error) {
-    console.error('[webhook] invalid JSON payload', error)
-    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
   }
 
   console.log('[webhook] parsed payload', {

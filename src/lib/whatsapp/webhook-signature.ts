@@ -12,22 +12,22 @@ import crypto from 'node:crypto'
  *   https://developers.facebook.com/docs/graph-api/webhooks/getting-started#verify-payloads
  *
  * Contract:
- *   `META_APP_SECRET` is **required**. If it's missing we fail closed —
- *   every request is rejected until the operator configures the
- *   secret. A previous version fell open with a warning log, which is
- *   unsafe for a public template: anyone who forgets the env var would
- *   be running a fully spoofable webhook.
+ *   The secret may come from the account-level `whatsapp_config`
+ *   record or from the global env fallback (`META_APP_SECRET` /
+ *   `WHATSAPP_APP_SECRET`). If no secret is available we fail closed —
+ *   every request is rejected until the operator configures one.
  */
 export function verifyMetaWebhookSignature(
   rawBody: string,
   signatureHeader: string | null,
+  secretOverride?: string | null,
 ): boolean {
-  const secret = process.env.META_APP_SECRET ?? process.env.WHATSAPP_APP_SECRET
+  const secret =
+    secretOverride?.trim() || process.env.META_APP_SECRET || process.env.WHATSAPP_APP_SECRET
   if (!secret) {
     console.error(
-      '[webhook] META_APP_SECRET/WHATSAPP_APP_SECRET is not set — rejecting request. ' +
-        'Configure the env var (Meta → App Settings → Basic → App Secret) ' +
-        'to enable signature verification.',
+      '[webhook] no Meta App Secret is configured — rejecting request. ' +
+        'Configure whatsapp_config.app_secret or the META_APP_SECRET/WHATSAPP_APP_SECRET env var to enable signature verification.',
     )
     return false
   }
